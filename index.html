@@ -619,6 +619,7 @@
       try {
         const rawSet = localStorage.getItem(SETTINGS_KEY);
         settings = rawSet ? { ...DEFAULT_SETTINGS, ...JSON.parse(rawSet) } : { ...DEFAULT_SETTINGS };
+        if (!settings.scriptUrl) settings.scriptUrl = DEFAULT_SETTINGS.scriptUrl;
       } catch (e) {
         settings = { ...DEFAULT_SETTINGS };
       }
@@ -1369,7 +1370,9 @@
             foto: s.foto || localPhotos[s.id] || localPhotos['nis:' + s.nis] || ''
           }));
           if (res.settings && Object.keys(res.settings).length > 0) {
+            const prevUrl = settings.scriptUrl || DEFAULT_SETTINGS.scriptUrl;
             settings = { ...settings, ...res.settings };
+            if (!settings.scriptUrl) settings.scriptUrl = prevUrl;
           }
           persistLocal();
           applyBranding();
