@@ -95,13 +95,27 @@ function doPost(e) {
 
     if (action === 'saveSystemConfig') {
       if (!user.isSuperAdmin) {
-        return jsonOutput_({ status: 'error', code: 'FORBIDDEN', message: 'Hanya Super Admin yang dapat mengubah pengaturan sistem.' });
+        return jsonOutput_({ status: 'error', code: 'FORBIDDEN', message: 'Hanya Admin yang dapat mengubah pengaturan sistem.' });
       }
       var props = PropertiesService.getScriptProperties();
       if (typeof payload.googleClientId === 'string') {
         props.setProperty('GOOGLE_CLIENT_ID', payload.googleClientId.trim());
       }
       return jsonOutput_({ status: 'success', message: 'Pengaturan sistem berhasil disimpan.' });
+    }
+
+    if (action === 'addAdminEmail') {
+      if (!user.isSuperAdmin) {
+        return jsonOutput_({ status: 'error', code: 'FORBIDDEN', message: 'Hanya Admin yang dapat menambahkan email admin.' });
+      }
+      return jsonOutput_(addAdminEmail_(payload.email || ''));
+    }
+
+    if (action === 'removeAdminEmail') {
+      if (!user.isSuperAdmin) {
+        return jsonOutput_({ status: 'error', code: 'FORBIDDEN', message: 'Hanya Admin yang dapat menghapus email admin.' });
+      }
+      return jsonOutput_(removeAdminEmail_(payload.email || ''));
     }
 
     return jsonOutput_({ status: 'error', message: 'Aksi tidak dikenali: ' + action });
@@ -119,6 +133,48 @@ function jsonOutput_(obj) {
 /**
  * Verifikasi Google ID Token di sisi server (Google Identity Services)
  */
+function getAdminEmails_() {
+  var owner = SUPER_ADMIN_EMAIL.toLowerCase();
+  var props = PropertiesService.getScriptProperties();
+  var raw = props.getProperty('ADMIN_EMAILS') || '[]';
+  var list = [];
+  try {
+    var parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (var i = 0; i < parsed.length; i++) {
+        var em = String(parsed[i] || '').trim().toLowerCase();
+        if (em && list.indexOf(em) === -1) list.push(em);
+      }
+    }
+  } catch (e) {}
+  if (list.indexOf(owner) === -1) list.unshift(owner);
+  return list;
+}
+
+function addAdminEmail_(rawEmail) {
+  var email = String(rawEmail || '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    return { status: 'error', message: 'Format email tidak valid.' };
+  }
+  var list = getAdminEmails_();
+  if (list.indexOf(email) !== -1) {
+    return { status: 'error', message: 'Email tersebut sudah terdaftar sebagai admin.' };
+  }
+  list.push(email);
+  PropertiesService.getScriptProperties().setProperty('ADMIN_EMAILS', JSON.stringify(list));
+  return { status: 'success', message: 'Berhasil menambahkan admin: ' + email, adminEmails: list };
+}
+
+function removeAdminEmail_(rawEmail) {
+  var email = String(rawEmail || '').trim().toLowerCase();
+  if (email === SUPER_ADMIN_EMAIL.toLowerCase()) {
+    return { status: 'error', message: 'Pemilik utama sistem tidak dapat dihapus dari daftar admin.' };
+  }
+  var list = getAdminEmails_().filter(function(em) { return em !== email; });
+  PropertiesService.getScriptProperties().setProperty('ADMIN_EMAILS', JSON.stringify(list));
+  return { status: 'success', message: 'Admin dihapus: ' + email, adminEmails: list };
+}
+
 function verifyGoogleIdToken_(idToken) {
   if (!idToken || typeof idToken !== 'string') {
     return { ok: false, message: 'Token login tidak ditemukan. Silakan login kembali.' };
@@ -152,7 +208,9 @@ function verifyGoogleIdToken_(idToken) {
     return { ok: false, message: 'Client ID token tidak cocok dengan aplikasi ini.' };
   }
 
-  var isSuperAdmin = (email === SUPER_ADMIN_EMAIL.toLowerCase());
+  var adminEmails = getAdminEmails_();
+  var isPrimaryOwner = (email === SUPER_ADMIN_EMAIL.toLowerCase());
+  var isSuperAdmin = (adminEmails.indexOf(email) !== -1);
   var isBelajarId = /^[^@\s]+@([a-z0-9-]+\.)*belajar\.id$/i.test(email);
 
   if (!isBelajarId && !isSuperAdmin) {
@@ -169,7 +227,7 @@ function verifyGoogleIdToken_(idToken) {
     name: String(info.name || email.split('@')[0]),
     picture: String(info.picture || ''),
     isSuperAdmin: isSuperAdmin,
-    role: isSuperAdmin ? 'superadmin' : 'tenant'
+    role: isPrimaryOwner ? 'superadmin' : (isSuperAdmin ? 'admin' : 'tenant')
   };
 }
 
@@ -442,17 +500,37 @@ function loadTenantData_(user) {
   };
 
   if (user.isSuperAdmin) {
+    var countsActive = {};
+    var countsAll = {};
+    if (sSiswa && sSiswa.getLastRow() > 1) {
+      var allSiswaRows = sSiswa.getDataRange().getValues();
+      for (var ai = 1; ai < allSiswaRows.length; ai++) {
+        var atid = String(allSiswaRows[ai][0] || '').toLowerCase();
+        if (!atid) continue;
+        countsAll[atid] = (countsAll[atid] || 0) + 1;
+        if (String(allSiswaRows[ai][8] || 'Aktif') === 'Aktif') {
+          countsActive[atid] = (countsActive[atid] || 0) + 1;
+        }
+      }
+    }
+
     var sTenants = ss.getSheetByName(SHEET_TENANTS);
     var tenants = [];
     if (sTenants && sTenants.getLastRow() > 1) {
       var tRows = sTenants.getDataRange().getValues();
       for (var ti = 1; ti < tRows.length; ti++) {
+        var tidKey = String(tRows[ti][0] || '').toLowerCase();
+        if (!tidKey) continue;
         tenants.push({
-          tenantId: String(tRows[ti][0] || ''),
+          tenantId: tidKey,
           email: String(tRows[ti][1] || ''),
           namaLengkap: String(tRows[ti][2] || ''),
           schoolName: String(tRows[ti][3] || ''),
+          schoolAddr: String(tRows[ti][4] || ''),
           role: String(tRows[ti][5] || 'tenant'),
+          totalSiswa: countsActive[tidKey] || 0,
+          totalData: countsAll[tidKey] || 0,
+          createdAt: String(tRows[ti][6] || ''),
           updatedAt: String(tRows[ti][7] || '')
         });
       }
@@ -460,6 +538,8 @@ function loadTenantData_(user) {
     var props = PropertiesService.getScriptProperties();
     result.adminData = {
       tenants: tenants,
+      adminEmails: getAdminEmails_(),
+      primaryOwner: SUPER_ADMIN_EMAIL.toLowerCase(),
       googleClientId: props.getProperty('GOOGLE_CLIENT_ID') || DEFAULT_GOOGLE_CLIENT_ID || ''
     };
   }
