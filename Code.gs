@@ -22,7 +22,7 @@
  */
 
 var SUPER_ADMIN_EMAIL = 'heriku.ptikhamzanwadi@gmail.com';
-var DEFAULT_GOOGLE_CLIENT_ID = ''; // Opsional: isi OAuth 2.0 Web Client ID di sini atau via Script Properties (GOOGLE_CLIENT_ID)
+var DEFAULT_GOOGLE_CLIENT_ID = '1077485464815-bninrvak7re372u841b26cnkk7va6dn8.apps.googleusercontent.com';
 
 var SHEET_TENANTS = 'Tenants';
 var SHEET_SISWA = 'DataSiswa';
